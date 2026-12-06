@@ -296,3 +296,144 @@ def test_report_preserves_unknown_mapping_rate_in_legacy_metadata(tmp_path: Path
     assert run["metrics"]["mapping_rate"] is None
     assert run["metrics"]["mapped"] == 0
     assert report.generate_report(tmp_path, tmp_path / "report.html").is_file()
+
+
+def _count_metadata_reads(monkeypatch) -> list[str]:
+    reads: list[str] = []
+    original = Path.read_text
+
+    def counting(self: Path, *args, **kwargs):
+        if self.name == "metadata.json":
+            reads.append(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+    return reads
+
+
+def _make_runs(root: Path, count: int) -> None:
+    for index in range(count):
+        _write_metadata(
+            root / f"qc-{index:03d}",
+            {
+                "workflow": "qc",
+                "status": "success",
+                "started_at": "2026-05-15T00:00:00Z",
+                "stats": {"reads": index},
+            },
+        )
+
+
+def test_parse_cache_reads_each_metadata_once_and_notices_rewrites(tmp_path: Path, monkeypatch) -> None:
+    _make_runs(tmp_path, 3)
+    reads = _count_metadata_reads(monkeypatch)
+
+    with report.parse_cache():
+        first = report.discover_runs(tmp_path)
+        second = report.discover_runs(tmp_path)
+    assert len(reads) == 3
+    assert [run.run_dir for run in first] == [run.run_dir for run in second]
+
+    # Outside the cache block every call parses again.
+    reads.clear()
+    report.discover_runs(tmp_path)
+    report.discover_runs(tmp_path)
+    assert len(reads) == 6
+
+    # A file rewritten inside the block is not served from a stale entry.
+    with report.parse_cache():
+        before = report.parse_metadata(tmp_path / "qc-000")
+        _write_metadata(
+            tmp_path / "qc-000",
+            {"workflow": "qc", "status": "failed", "started_at": "2026-05-15T00:00:00Z", "stats": {"reads": 12345}},
+        )
+        after = report.parse_metadata(tmp_path / "qc-000")
+    assert before.status == "success"
+    assert after.status == "failed"
+
+
+def test_cmd_report_with_summary_exports_reads_each_metadata_once(tmp_path: Path, monkeypatch) -> None:
+    from argparse import Namespace
+
+    import bioflow.cli as cli
+
+    runs_root = tmp_path / "runs"
+    _make_runs(runs_root, 5)
+    reads = _count_metadata_reads(monkeypatch)
+
+    args = Namespace(
+        input=str(runs_root),
+        output=str(tmp_path / "report.html"),
+        title=None,
+        quiet=True,
+        json=False,
+        summary_json=str(tmp_path / "summary.json"),
+        summary_tsv=str(tmp_path / "summary.tsv"),
+    )
+    assert cli.cmd_report(args) == cli.EXIT_SUCCESS
+    assert len(reads) == 5
+    assert json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))["total_runs"] == 5
+
+
+def test_corrupt_metadata_fails_whole_report_with_clear_reason(tmp_path: Path, capsys) -> None:
+    from argparse import Namespace
+
+    import bioflow.cli as cli
+
+    runs_root = tmp_path / "runs"
+    _make_runs(runs_root, 2)
+    bad = runs_root / "qc-bad"
+    bad.mkdir()
+    (bad / "metadata.json").write_text("{not json", encoding="utf-8")
+    html_path = tmp_path / "report.html"
+
+    args = Namespace(
+        input=str(runs_root), output=str(html_path), title=None, quiet=True, json=True,
+        summary_json=None, summary_tsv=None,
+    )
+    assert cli.cmd_report(args) == cli.EXIT_RUNTIME_ERROR
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] == "invalid_metadata"
+    assert result["path"] == str(bad)
+    assert result["reason"]
+    assert str(bad) in result["message"]
+    assert not html_path.exists()
+
+    args.json = False
+    assert cli.cmd_report(args) == cli.EXIT_RUNTIME_ERROR
+    err = capsys.readouterr().err
+    assert "qc-bad" in err
+    assert "unexpected" not in err.lower()
+
+
+def test_missing_required_key_is_a_metadata_error_naming_the_run(tmp_path: Path) -> None:
+    from bioflow.run_layout import RunMetadataError
+
+    run_dir = tmp_path / "qc-001"
+    _write_metadata(run_dir, {"workflow": "qc", "status": "success"})
+    try:
+        report.parse_metadata(run_dir)
+    except RunMetadataError as exc:
+        assert exc.run_dir == run_dir
+        assert "started_at" in exc.reason
+        assert str(run_dir) in str(exc)
+    else:
+        raise AssertionError("expected RunMetadataError")
+
+
+def test_unreadable_project_summary_warns_but_report_still_generated(tmp_path: Path, capsys) -> None:
+    runs_root = tmp_path / "runs"
+    _make_runs(runs_root, 1)
+    (runs_root / "project_summary.json").write_text("{oops", encoding="utf-8")
+
+    html_path = report.generate_report(runs_root, tmp_path / "report.html")
+    assert html_path.is_file()
+    err = capsys.readouterr().err
+    assert "project_summary.json" in err
+
+
+def test_esc_matches_plain_replace_chain() -> None:
+    samples = ["", "plain text", 'a<b>&"c"', "&amp;", 123, None]
+    for value in samples:
+        expected = str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        assert report._esc(value) == expected

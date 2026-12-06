@@ -382,6 +382,7 @@ bioflow --json batch -i ./data -o ./formatted
 
 #### HTML 报告导出
 
+- 任一运行的 `metadata.json` 无法读取时，整份报告会失败（退出码 1），并指出对应运行目录和原因；修复或移除该运行后重试。`project_summary.json` 无法读取时只打印警告，报告仍会生成
 - `bioflow report --input <run_dir>` 可基于 `metadata.json` 导出单次运行报告
 - `bioflow report --input <parent_dir>` 会扫描其一级子目录并合并多次运行结果
 - `bioflow report --summary-json summary.json --summary-tsv summary.tsv` 可导出供下游脚本读取的聚合结果
@@ -433,7 +434,7 @@ pip install -e .[dev]
 
 ## 项目状态
 
-当前开发版本：**v1.1.3**
+当前开发版本：**v1.1.4**
 
 ## 许可证
 

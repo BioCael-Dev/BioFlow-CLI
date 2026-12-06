@@ -306,14 +306,23 @@ def append_log(path: Path | None, text: str) -> None:
             handle.write("\n")
 
 
+class RunMetadataError(ValueError):
+    """A run's metadata.json exists but cannot be used; carries the run dir and reason."""
+
+    def __init__(self, run_dir: Path, reason: str, message: str | None = None) -> None:
+        super().__init__(message or f"Invalid metadata.json in {run_dir}: {reason}")
+        self.run_dir = Path(run_dir)
+        self.reason = reason
+
+
 def load_metadata_object(path: Path) -> dict[str, Any]:
     """Read a run metadata object and identify malformed files by path."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Invalid metadata.json in {path.parent}: {exc}") from exc
+        raise RunMetadataError(path.parent, str(exc)) from exc
     if not isinstance(data, dict):
-        raise ValueError(f"Invalid metadata.json in {path.parent}: expected a JSON object")
+        raise RunMetadataError(path.parent, "expected a JSON object")
     return data
 
 

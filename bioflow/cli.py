@@ -31,9 +31,9 @@ from bioflow.longread import LONGREAD_PRESETS, run_longread_pipeline
 from bioflow.pipeline import run_qc_pipeline
 from bioflow.preflight import PreflightError
 from bioflow.project_batch import run_project_batch
-from bioflow.report import collect_summary_data, generate_report, write_summary_json, write_summary_tsv
+from bioflow.report import collect_summary_data, generate_report, parse_cache, write_summary_json, write_summary_tsv
 from bioflow.rnaseq import run_rnaseq_pipeline
-from bioflow.run_layout import format_failure_diagnostics, load_metadata_object
+from bioflow.run_layout import RunMetadataError, format_failure_diagnostics, load_metadata_object
 from bioflow.search import run_blast_search
 from bioflow.variant import VARIANT_CALLERS, run_variant_pipeline
 
@@ -712,10 +712,11 @@ def cmd_report(args: argparse.Namespace) -> int:
         if not quiet:
             console_err.print(t("report_generating"), style="cyan")
 
-        result_path = generate_report(input_path, output_path, title=title)
-        summary_data = None
-        if summary_json_path is not None or summary_tsv_path is not None:
-            summary_data = collect_summary_data(input_path)
+        with parse_cache():
+            result_path = generate_report(input_path, output_path, title=title)
+            summary_data = None
+            if summary_json_path is not None or summary_tsv_path is not None:
+                summary_data = collect_summary_data(input_path)
         if summary_json_path is not None and summary_data is not None:
             write_summary_json(summary_data, summary_json_path)
         if summary_tsv_path is not None and summary_data is not None:
@@ -740,6 +741,19 @@ def cmd_report(args: argparse.Namespace) -> int:
         else:
             console_err.print(str(exc), style="bold red")
         return EXIT_ARGUMENT_ERROR
+
+    except RunMetadataError as exc:
+        message = t("report_invalid_metadata", path=str(exc.run_dir), reason=exc.reason)
+        if args.json:
+            print(json.dumps({
+                "error": "invalid_metadata",
+                "path": str(exc.run_dir),
+                "reason": exc.reason,
+                "message": message,
+            }, ensure_ascii=False))
+        else:
+            console_err.print(message, style="bold red")
+        return EXIT_RUNTIME_ERROR
 
     except Exception as exc:
         if args.json:

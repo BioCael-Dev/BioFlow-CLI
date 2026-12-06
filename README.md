@@ -351,6 +351,7 @@ bioflow --json batch -i ./data -o ./formatted
 
 - `bioflow report --input <run_dir>` exports a single-run HTML report from `metadata.json`
 - `bioflow report --input <parent_dir>` scans immediate subdirectories and combines multiple runs into one report
+- if any run's `metadata.json` is unreadable, the whole report fails (exit code 1) and names the run directory and the reason; fix or remove that run and retry. An unreadable `project_summary.json` only prints a warning and the report is still generated
 - `bioflow report --summary-json summary.json --summary-tsv summary.tsv` exports reusable aggregate data for downstream scripts
 - the generated report now includes success-rate cards, failure summaries, sample search, run sorting, workflow/status filters, run navigation, and workflow-specific metric summaries
 - QC reports summarize trimmed outputs and FastQC result directories
@@ -400,7 +401,7 @@ pip install -e .[dev]
 
 ## Project Status
 
-Current development version: **v1.1.3**
+Current development version: **v1.1.4**
 
 Release history and notes: [GitHub Releases](https://github.com/BioCael-Dev/BioFlow-CLI/releases)
 

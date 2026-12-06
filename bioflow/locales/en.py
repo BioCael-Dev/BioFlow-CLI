@@ -151,6 +151,8 @@ STRINGS = {
     "report_done": "Report generated: {path}",
     "report_no_runs": "No valid run directories found in: {path}",
     "report_invalid_input": "Invalid input path: {path}",
+    "report_invalid_metadata": "Report aborted: cannot read run metadata in {path} ({reason}). Fix or remove that run directory and try again.",
+    "report_project_summary_ignored": "Warning: ignoring unreadable project_summary.json ({path}): {reason}",
     "report_default_title": "BioFlow-CLI Run Report",
     "report_subtitle": "{count} run(s) | Generated at {time}",
     "report_section_summary": "Run Summary",

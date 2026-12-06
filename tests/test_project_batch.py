@@ -592,3 +592,53 @@ def test_cmd_project_overrides_execution_defaults_from_cli(tmp_path: Path, monke
     assert captured["time_limit"] == "04:00:00"
     assert captured["backend"] == "conda"
     assert captured["conda_env"] == "bioflow-env"
+
+
+def test_run_project_batch_parses_each_run_metadata_once(tmp_path: Path, monkeypatch) -> None:
+    project_root = tmp_path / "runs" / "project-001"
+    config_path = tmp_path / "project.yml"
+    config_path.write_text("samples: []\n", encoding="utf-8")
+    project_config = {
+        "outdir": str(project_root),
+        "continue_on_error": False,
+        "report_title": "Demo",
+        "profile": "workstation",
+        "threads": 1,
+        "memory": "1G",
+        "queue": "short",
+        "time_limit": "01:00:00",
+        "backend": "system",
+        "conda_env": None,
+        "container_image": None,
+        "samples": [{"sample_id": f"s{i}", "workflow": "qc", "input": "reads.fastq"} for i in range(4)],
+    }
+
+    def fake_qc(_input: Path | None, **kwargs: object) -> bool:
+        outdir = kwargs["outdir"]
+        outdir.mkdir(parents=True, exist_ok=True)
+        (outdir / "metadata.json").write_text(
+            json.dumps({"workflow": "qc", "status": "success", "started_at": "2026-05-21T00:00:00Z"}),
+            encoding="utf-8",
+        )
+        return True
+
+    monkeypatch.setattr(project_batch, "run_qc_pipeline", fake_qc)
+    project_batch.run_project_batch(config_path=config_path, project_config=project_config, quiet=True)
+
+    reads: list[str] = []
+    original = Path.read_text
+
+    def counting(self: Path, *args, **kwargs):
+        if self.name == "metadata.json":
+            reads.append(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting)
+    result = project_batch.run_project_batch(config_path=config_path, project_config=project_config, quiet=True)
+    assert Path(result["report"]).is_file()
+    assert Path(result["summary_json"]).is_file()
+    metadata_reads = [path for path in reads if "project-001" in path]
+    # Two reads per run in total: the batch's own per-sample status read, plus ONE shared
+    # parse for the HTML report and the aggregate summary (previously two separate parses).
+    assert len(metadata_reads) == 8
+    assert all(metadata_reads.count(path) == 2 for path in set(metadata_reads))

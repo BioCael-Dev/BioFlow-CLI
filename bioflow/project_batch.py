@@ -23,6 +23,7 @@ from bioflow.preflight import PreflightError
 from bioflow.report import (
     collect_summary_data_from_runs,
     generate_report,
+    parse_cache,
     parse_metadata,
     write_summary_json,
     write_summary_tsv,
@@ -867,24 +868,26 @@ def run_project_batch(
     )
 
     report_path: Path | None = None
-    if any(item.run_dir.is_dir() and item.metadata_path.exists() for item in results):
-        report_path = generate_report(
-            project_root,
-            project_root / "project_report.html",
-            title=report_title,
-        )
+    parsed_runs = []
+    with parse_cache():
+        if any(item.run_dir.is_dir() and item.metadata_path.exists() for item in results):
+            report_path = generate_report(
+                project_root,
+                project_root / "project_report.html",
+                title=report_title,
+            )
+
+        for item in results:
+            if not (item.run_dir.is_dir() and item.metadata_path.exists()):
+                continue
+            try:
+                parsed_runs.append(parse_metadata(item.run_dir))
+            except (FileNotFoundError, ValueError):
+                continue
 
     completed_at = utc_now_iso()
     summary_json_path: Path | None = None
     summary_tsv_path: Path | None = None
-    parsed_runs = []
-    for item in results:
-        if not (item.run_dir.is_dir() and item.metadata_path.exists()):
-            continue
-        try:
-            parsed_runs.append(parse_metadata(item.run_dir))
-        except (FileNotFoundError, ValueError):
-            continue
     if parsed_runs:
         aggregate_data = collect_summary_data_from_runs(
             parsed_runs,

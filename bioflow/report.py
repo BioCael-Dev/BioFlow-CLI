@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Protocol
+from typing import Any, Iterable, Iterator, Protocol
 
 import questionary
 from rich.console import Console
@@ -17,9 +20,10 @@ from bioflow import __version__
 from bioflow.registry import WORKFLOW_REGISTRY
 
 from bioflow.i18n import t
-from bioflow.run_layout import load_metadata_object
+from bioflow.run_layout import RunMetadataError, load_metadata_object
 
 console = Console()
+console_err = Console(stderr=True)
 
 # ---------------------------------------------------------------------------
 # Report data model
@@ -75,22 +79,62 @@ SUMMARY_TSV_COLUMNS = (
 )
 
 
+# Active only inside ``parse_cache()``: lets one command parse each run's
+# metadata.json once even when several steps (report, summary exports) need it.
+_PARSE_CACHE: dict[tuple[str, int, int], RunInfo] | None = None
+
+
+@contextmanager
+def parse_cache() -> Iterator[None]:
+    """Reuse parsed RunInfo objects for unchanged metadata.json files in this block.
+
+    Entries are keyed by path, mtime and size, so a file rewritten in the block is
+    parsed again. Returned RunInfo objects are shared and must be treated as read-only.
+    """
+    global _PARSE_CACHE
+    previous = _PARSE_CACHE
+    if previous is None:
+        _PARSE_CACHE = {}
+    try:
+        yield
+    finally:
+        _PARSE_CACHE = previous
+
+
 def parse_metadata(run_dir: Path) -> RunInfo:
     """Read *run_dir*/metadata.json and return a RunInfo.
 
     Raises ``FileNotFoundError`` if the file is absent,
-    ``ValueError`` for malformed JSON or missing required keys.
+    ``RunMetadataError`` (a ``ValueError``) for malformed JSON or missing required keys.
     """
     meta_path = run_dir / "metadata.json"
-    if not meta_path.exists():
-        raise FileNotFoundError(f"metadata.json not found in {run_dir}")
+    try:
+        stat = meta_path.stat()
+    except OSError:
+        raise FileNotFoundError(f"metadata.json not found in {run_dir}") from None
 
+    cache = _PARSE_CACHE
+    if cache is None:
+        return _parse_metadata_file(run_dir, meta_path)
+
+    cache_key = (os.path.abspath(meta_path), stat.st_mtime_ns, stat.st_size)
+    info = cache.get(cache_key)
+    if info is None:
+        info = cache[cache_key] = _parse_metadata_file(run_dir, meta_path)
+    return info
+
+
+def _parse_metadata_file(run_dir: Path, meta_path: Path) -> RunInfo:
     data = load_metadata_object(meta_path)
 
     required = ("workflow", "status", "started_at")
     for key in required:
         if key not in data:
-            raise ValueError(f"metadata.json missing required key '{key}' in {run_dir}")
+            raise RunMetadataError(
+                run_dir,
+                f"missing required key '{key}'",
+                message=f"metadata.json missing required key '{key}' in {run_dir}",
+            )
 
     def object_field(key: str) -> dict[str, Any]:
         value = data.get(key)
@@ -301,9 +345,15 @@ _JS = """\
 """
 
 
+_HTML_SPECIAL = re.compile('[&<>"]')
+
+
 def _esc(text: Any) -> str:
     """Basic HTML escaping."""
-    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    value = str(text)
+    if _HTML_SPECIAL.search(value) is None:
+        return value
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
 def _badge_class(status: str) -> str:
@@ -1286,6 +1336,13 @@ def report_menu() -> None:
         console.print(str(exc), style="bold red")
         input(t("press_enter"))
         return
+    except RunMetadataError as exc:
+        console.print(
+            t("report_invalid_metadata", path=str(exc.run_dir), reason=exc.reason),
+            style="bold red",
+        )
+        input(t("press_enter"))
+        return
     except Exception as exc:
         console.print(t("error_unexpected", err=str(exc)), style="bold red")
         input(t("press_enter"))
@@ -1306,7 +1363,11 @@ def _load_project_summary(input_path: Path) -> dict[str, Any]:
         return {}
     try:
         payload = json.loads(summary_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        console_err.print(
+            t("report_project_summary_ignored", path=str(summary_path), reason=str(exc)),
+            style="yellow",
+        )
         return {}
     return payload if isinstance(payload, dict) else {}
 

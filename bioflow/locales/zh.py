@@ -151,6 +151,8 @@ STRINGS = {
     "report_done": "报告已生成：{path}",
     "report_no_runs": "未在 {path} 中找到有效的运行目录。",
     "report_invalid_input": "输入路径无效：{path}",
+    "report_invalid_metadata": "报告已中止：无法读取 {path} 中的运行元数据（{reason}）。请修复或移除该运行目录后重试。",
+    "report_project_summary_ignored": "警告：已忽略无法读取的 project_summary.json（{path}）：{reason}",
     "report_default_title": "BioFlow-CLI 运行报告",
     "report_subtitle": "共 {count} 次运行 | 生成时间 {time}",
     "report_section_summary": "运行摘要",
